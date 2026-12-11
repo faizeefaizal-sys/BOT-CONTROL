@@ -25,7 +25,9 @@ jobs:
           distribution: temurin
           java-version: 17
 
-      - uses: android-actions/setup-android@v3
+      # The GitHub Ubuntu runner already includes the Android SDK (ANDROID_HOME), so no extra setup step is needed.
+      - name: Show Android SDK
+        run: echo "Android SDK at ${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
 
       - name: Check kit files
         run: |
