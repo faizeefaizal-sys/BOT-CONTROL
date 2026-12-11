@@ -62,7 +62,16 @@ jobs:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
           PACKAGE_ID: ${{ secrets.PACKAGE_ID }}
-        run: bash setup.sh
+        run: |
+          # Clean the secrets: keep only https://xxxx.supabase.co (no /rest/v1, no trailing slash), drop spaces and quotes.
+          SUPABASE_URL=$(printf '%s' "$SUPABASE_URL" | tr -d ' \r\n"'"'"'' | sed -E 's#^(https?://[^/]+).*#\1#')
+          SUPABASE_ANON_KEY=$(printf '%s' "$SUPABASE_ANON_KEY" | tr -d ' \r\n"'"'"'')
+          case "$SUPABASE_URL" in
+            https://*.supabase.co) echo "Supabase URL looks right." ;;
+            *) echo "::error::SUPABASE_URL must look like https://xxxx.supabase.co (Supabase > Project Settings > API > Project URL)."; exit 1 ;;
+          esac
+          export SUPABASE_URL SUPABASE_ANON_KEY
+          bash setup.sh
 
       - name: Generate native Android project
         working-directory: botcontrol
@@ -81,7 +90,7 @@ jobs:
       - name: Rename APK
         run: cp botcontrol/android/app/build/outputs/apk/release/app-release.apk AI-TRADE-Control-Center.apk
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: AI-TRADE-Control-Center-apk
           path: AI-TRADE-Control-Center.apk
