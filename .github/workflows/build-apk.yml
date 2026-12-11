@@ -29,6 +29,13 @@ jobs:
       - name: Show Android SDK
         run: echo "Android SDK at ${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
 
+      - name: Use the BotControlKit folder if it was uploaded as a folder
+        run: |
+          if [ ! -f app/App.tsx ] && [ -f BotControlKit/app/App.tsx ]; then
+            echo "Found the kit inside BotControlKit/ - using it."
+            cp -r BotControlKit/. .
+          fi
+
       - name: Check kit files
         run: |
           missing=""
