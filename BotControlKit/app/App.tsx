@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, ScrollView, StatusBar, Text, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, ScrollView, StatusBar, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { LinearGradient } from 'expo-linear-gradient';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { Session } from '@supabase/supabase-js';
 import { supabase } from './src/supabase';
@@ -110,10 +111,13 @@ function Root() {
     return () => sub.subscription.unsubscribe();
   }, []);
   return (
-    <SafeAreaView style={s.screen} edges={['top', 'bottom', 'left', 'right']}>
-      <StatusBar barStyle={c.statusBar} backgroundColor={c.bg} />
-      {!ready ? <ActivityIndicator style={{ flex: 1 }} color={c.accent} /> : session ? <Main /> : <Login />}
-    </SafeAreaView>
+    <View style={{ flex: 1, backgroundColor: c.bg }}>
+      {c.bgGrad && <LinearGradient colors={c.bgGrad} locations={[0, 0.45, 1]} start={{ x: 0.85, y: 0 }} end={{ x: 0.2, y: 1 }} style={StyleSheet.absoluteFill} />}
+      <SafeAreaView style={s.screen} edges={['top', 'bottom', 'left', 'right']}>
+        <StatusBar barStyle={c.statusBar} backgroundColor={c.bg} />
+        {!ready ? <ActivityIndicator style={{ flex: 1 }} color={c.accent} /> : session ? <Main /> : <Login />}
+      </SafeAreaView>
+    </View>
   );
 }
 
