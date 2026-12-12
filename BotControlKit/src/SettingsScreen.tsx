@@ -3,7 +3,7 @@ import { Alert, ScrollView, Switch, Text, TextInput, TouchableOpacity, View } fr
 import { BotData, Settings } from './useBot';
 import { supabase } from './supabase';
 import { MODES, PALETTES, useTheme } from './theme';
-import { ALL_FIELDS, Choice, EXEC_MODES, Field, OUTCOME_MODES, SECTIONS, Toggle, capacity } from './settingsSpec';
+import { ALL_FIELDS, FIELD_DEFAULTS, Choice, EXEC_MODES, Field, OUTCOME_MODES, SECTIONS, STOP_MODES, Toggle, capacity } from './settingsSpec';
 
 function Help({ open, onToggle, rows }: { open: boolean; onToggle: () => void; rows: [string, string | undefined][] }) {
   const { c, s } = useTheme();
@@ -29,9 +29,9 @@ export default function SettingsScreen({ d, save, addAccount, renameAccount, del
   d: BotData; save: (v: Settings) => Promise<void>; addAccount: (n: string) => Promise<void>; renameAccount: (n: string) => Promise<void>;
   deleteAccount: () => Promise<void> }) {
   const { c, s, mode, setMode, confirmLive, setConfirmLive } = useTheme();
-  const [v, setV] = useState<Record<string, string>>(Object.fromEntries(ALL_FIELDS.map((f) => [f.key, String(d.settings[f.key] ?? 0)])));
-  const [tog, setTog] = useState({ protective_stop: d.settings.protective_stop, group_splits: d.settings.group_splits ?? true });
-  const [pick, setPick] = useState({ exec_mode: d.settings.exec_mode ?? 0, outcome_mode: d.settings.outcome_mode ?? 0 });
+  const [v, setV] = useState<Record<string, string>>(Object.fromEntries(ALL_FIELDS.map((f) => [f.key, String(d.settings[f.key] ?? FIELD_DEFAULTS[f.key] ?? 0)])));
+  const [tog, setTog] = useState({ protective_stop: d.settings.protective_stop, group_splits: d.settings.group_splits ?? true, basket_close: d.settings.basket_close ?? false });
+  const [pick, setPick] = useState({ exec_mode: d.settings.exec_mode ?? 0, outcome_mode: d.settings.outcome_mode ?? 0, stop_mode: d.settings.stop_mode ?? 0 });
   const [markets, setMarkets] = useState<string[]>(Array.isArray(d.settings.markets) ? d.settings.markets : []);
   const [find, setFind] = useState('');
   const [typed, setTyped] = useState('');
@@ -63,7 +63,7 @@ export default function SettingsScreen({ d, save, addAccount, renameAccount, del
   };
 
   const onSave = async () => {
-    const out: any = { protective_stop: tog.protective_stop, group_splits: tog.group_splits, markets, exec_mode: pick.exec_mode, outcome_mode: pick.outcome_mode };
+    const out: any = { protective_stop: tog.protective_stop, group_splits: tog.group_splits, basket_close: tog.basket_close, markets, exec_mode: pick.exec_mode, outcome_mode: pick.outcome_mode, stop_mode: pick.stop_mode };
     for (const f of ALL_FIELDS) {
       const n = Number(String(v[f.key]).replace(',', '.'));
       if (!isFinite(n) || n < f.min || n > f.max) return Alert.alert('Check values', `${f.label}: allowed range is ${f.range}.`);
@@ -80,7 +80,44 @@ export default function SettingsScreen({ d, save, addAccount, renameAccount, del
     setBusy(false);
   };
 
-  const renderField = (f: Field) => (
+  // reference balance: never typed in, always copied from the live MT5 balance the EA reports
+  const liveBal = d.state.balance != null ? Number(d.state.balance) : null;
+  const cur = d.state.currency ?? '';
+  const money = (x: number) => x.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const takeBalance = () => {
+    if (liveBal == null || !(liveBal > 0)) return Alert.alert('Balance not available', 'Start MT5 with the EA attached so the app can read your account balance (Home shows Server online), then try again.');
+    setV({ ...v, base_balance: String(Math.round(liveBal * 100) / 100) });
+  };
+  const renderBalance = (f: Field) => {
+    const ref = Number(String(v.base_balance ?? '0').replace(',', '.')) || 0;
+    const on = ref > 0;
+    const lotNow = on && liveBal ? (Number(v.lot) || 0) * liveBal / ref : null;
+    return (
+      <View key={f.key} style={{ gap: 6 }}>
+        <View style={s.row}>
+          <Text style={[s.text, { fontWeight: '700', flex: 1 }]}>{f.label}</Text>
+          <Switch value={on} onValueChange={(x) => (x ? takeBalance() : setV({ ...v, base_balance: '0' }))} trackColor={{ false: c.line, true: c.accent }} thumbColor={on ? c.onAccent : c.dim} />
+        </View>
+        {on ? (
+          <View style={{ gap: 6, padding: 10, borderRadius: 12, backgroundColor: c.card2 }}>
+            <View style={s.row}><Text style={s.dim}>Reference balance (from MT5)</Text><Text style={[s.text, { fontWeight: '800' }]}>{money(ref)} {cur}</Text></View>
+            <View style={s.row}><Text style={s.dim}>Balance now</Text><Text style={[s.text, { fontWeight: '700' }]}>{liveBal != null ? `${money(liveBal)} ${cur}` : 'EA offline'}</Text></View>
+            {lotNow != null && <View style={s.row}><Text style={s.dim}>Lot per order now</Text><Text style={[s.text, { fontWeight: '700' }]}>{lotNow.toFixed(2)}</Text></View>}
+            {liveBal != null && Math.abs(liveBal - ref) > 0.005 && (
+              <TouchableOpacity onPress={takeBalance} style={[s.btn, { paddingVertical: 8, backgroundColor: 'transparent', borderWidth: 1, borderColor: c.accent }]}>
+                <Text style={{ color: c.accent, fontWeight: '800' }}>Update to current balance ({money(liveBal)} {cur})</Text>
+              </TouchableOpacity>
+            )}
+          </View>
+        ) : (
+          <Text style={[s.dim, { color: c.text }]}>Off: every order uses the base lot.</Text>
+        )}
+        <Text style={s.dim}>{f.what}</Text>
+        <Help open={!!openHelp[f.key]} onToggle={() => flipHelp(f.key)} rows={[['After a deposit', f.raise], ['Fixed lot', f.lower], ['Start with', f.start]]} />
+      </View>
+    );
+  };
+  const renderField = (f: Field) => f.key === 'base_balance' ? renderBalance(f) : (
     <View key={f.key} style={{ gap: 6 }}>
       <View style={s.row}>
         <Text style={[s.text, { fontWeight: '700', flex: 1 }]}>{f.label}</Text>
@@ -91,7 +128,7 @@ export default function SettingsScreen({ d, save, addAccount, renameAccount, del
       <Help open={!!openHelp[f.key]} onToggle={() => flipHelp(f.key)} rows={[['Raise it', f.raise], ['Lower it', f.lower], ['Start with', f.start]]} />
     </View>
   );
-  const renderChoice = (title: string, key: 'exec_mode' | 'outcome_mode', list: Choice[]) => (
+  const renderChoice = (title: string, key: 'exec_mode' | 'outcome_mode' | 'stop_mode', list: Choice[]) => (
     <View key={key} style={[s.card, { gap: 8 }]}>
       <Text style={s.label}>{title}</Text>
       {list.map((o) => {
@@ -167,6 +204,7 @@ export default function SettingsScreen({ d, save, addAccount, renameAccount, del
           </View>
           {sec.no === '00' && renderChoice('Bot execution mode', 'exec_mode', EXEC_MODES)}
           {sec.no === '00' && renderChoice('Outcome control (win/loss)', 'outcome_mode', OUTCOME_MODES)}
+          {sec.no === '00' && renderChoice('Stop loss and take profit', 'stop_mode', STOP_MODES)}
           {sec.no === '00' && <Text style={[s.dim, { color: c.amber }]}>No setting can make every trade win or fix the win/loss ratio: the market decides each result. These options manage entries and risk. Test any change on a demo account first.</Text>}
           {sec.fields.map((f) => (
             <React.Fragment key={f.key}>

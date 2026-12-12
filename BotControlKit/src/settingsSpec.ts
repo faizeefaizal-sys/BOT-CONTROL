@@ -1,13 +1,13 @@
 // Trading settings: sections, ranges and the "Raise it / Lower it / Start with" help shown in the app.
 import { Settings } from './useBot';
 
-export type NumKey = Exclude<keyof Settings, 'protective_stop' | 'group_splits' | 'markets' | 'exec_mode' | 'outcome_mode'>;
+export type NumKey = Exclude<keyof Settings, 'protective_stop' | 'group_splits' | 'basket_close' | 'markets' | 'exec_mode' | 'outcome_mode' | 'stop_mode'>;
 export type Field = {
   key: NumKey; label: string; range: string; what: string;
   raise?: string; lower?: string; start?: string;
   int?: boolean; min: number; max: number;
 };
-export type Toggle = { key: 'protective_stop' | 'group_splits'; label: string; what: string; on: string; off: string; start: string };
+export type Toggle = { key: 'protective_stop' | 'group_splits' | 'basket_close'; label: string; what: string; on: string; off: string; start: string };
 export type Section = { no: string; title: string; sub: string; fields: Field[]; toggles?: { after: NumKey; t: Toggle }[] };
 
 // v1.60: how the EA picks a side, and how it manages outcomes
@@ -23,6 +23,12 @@ export const OUTCOME_MODES: Choice[] = [
   { value: 0, label: 'Standard', what: 'Every setup ends at its take profit, its stop loss, the protective stop or Max loss per setup.' },
   { value: 1, label: 'Profit lock', what: 'Once a setup is Profit lock trigger pips ahead, its stop moves to entry + Locked profit. From then on it cannot close at a loss (except for a price gap or slippage). Trades that never reach the trigger can still hit their stop loss, so this cannot make 100% of trades win.' },
   { value: 2, label: 'Ratio guard (4W:1L)', what: 'Watches your last N finished setups. When more of them lost than you allow (default: more than 1 in 5), the EA pauses new setups for the pause time. It limits losing streaks; it cannot force a 4 wins : 1 loss pattern.' },
+];
+
+// v1.70: how the stop loss and take profit distances are set
+export const STOP_MODES: Choice[] = [
+  { value: 0, label: 'Fixed pips', what: 'Stop loss, take profit and ladder use the pip values in 03 Risk, whatever the market is doing.' },
+  { value: 1, label: 'Adaptive (ATR)', what: 'Stop loss = SL × ATR and first take profit = TP × ATR, where ATR is the average 5-minute range right now. The ladder keeps its proportion. Quiet market: tighter stops; busy market: wider stops. They are real stops at the broker. Lot size stays the same, so money at risk per trade changes with the market: keep Max loss per setup set.' },
 ];
 
 export const SECTIONS: Section[] = [
@@ -53,6 +59,27 @@ export const SECTIONS: Section[] = [
     { key: 'guard_pause_minutes', label: 'Ratio guard: pause (minutes)', range: '1 – 1,440 minutes', int: true, min: 1, max: 1440,
       what: 'Ratio guard only: how long new setups are paused, counted from the last loss.',
       start: '60 minutes.' },
+    { key: 'er_min', label: 'Trend efficiency filter (0 = off)', range: '0 – 1', min: 0, max: 1,
+      what: 'Skips a signal when the market was choppy. Efficiency = net move ÷ total distance travelled over the last N M1 bars: 1 = straight line, near 0 = back and forth. Works with the EMA cross and RSI to cut false crossovers. Not used in Random mode.',
+      raise: 'Fewer, cleaner signals; you miss some good trades too.',
+      lower: 'More signals, including more false crossovers in sideways markets.',
+      start: '0.30, then compare the Markets scan (it shows how many signals the filter removed).' },
+    { key: 'er_period', label: 'Trend efficiency: bars measured', range: '5 – 200 M1 bars', int: true, min: 5, max: 200,
+      what: 'How many 1-minute bars the efficiency ratio looks back over.',
+      start: '20 bars (the last 20 minutes).' },
+    { key: 'atr_period', label: 'ATR: 5-minute bars', range: '2 – 100 bars', int: true, min: 2, max: 100,
+      what: 'Adaptive stops only: how many closed 5-minute bars the average true range uses.',
+      start: '14 bars (about the last 70 minutes).' },
+    { key: 'atr_sl_mult', label: 'Adaptive stop loss (× ATR)', range: '0.1 – 20', min: 0.1, max: 20,
+      what: 'Adaptive stops only: stop loss distance as a multiple of ATR.',
+      raise: 'More room for the trade, bigger loss when stopped.',
+      lower: 'Smaller losses, but normal noise stops you out more often.',
+      start: '1.5' },
+    { key: 'atr_tp_mult', label: 'Adaptive take profit (× ATR)', range: '0.1 – 20', min: 0.1, max: 20,
+      what: 'Adaptive stops only: first take profit distance as a multiple of ATR. Later ladder levels keep the same proportion as in 03 Risk.',
+      raise: 'Bigger wins, reached less often.',
+      lower: 'Wins come more often but are smaller.',
+      start: '1.0' },
   ]},
   { no: '01', title: 'Sizing', sub: 'How large each trade is', fields: [
     { key: 'lot', label: 'Base lot', range: '0.01 – 1,000 lots', min: 0.01, max: 1000,
@@ -60,11 +87,11 @@ export const SECTIONS: Section[] = [
       raise: 'Bigger profit and bigger loss per trade, more margin in use. Losses grow just as fast as wins.',
       lower: 'Smaller swings in your balance and less margin used, so the account can absorb more trades.',
       start: 'The smallest lot your broker allows, often 0.01. Raise it slowly once you trust the behaviour.' },
-    { key: 'base_balance', label: 'Reference balance (USD)', range: '0 or 1 – 100,000,000', min: 0, max: 100000000,
-      what: 'The account balance your base lot is calibrated for, e.g. 0.10 lots for a 10,000 USD account. The lot then grows and shrinks with your balance. 0 = always use the base lot.',
-      raise: 'Smaller lots for the same balance.',
-      lower: 'Bigger lots for the same balance.',
-      start: 'Your current account balance. Update it after a meaningful deposit or withdrawal. Cent accounts: enter it in cents.' },
+    { key: 'base_balance', label: 'Scale lot with account balance', range: 'read from MT5', min: 0, max: 1000000000,
+      what: 'On: the reference balance is taken from your real MT5 account balance at that moment, and the lot then grows and shrinks with the balance (lot = base lot × balance ÷ reference). Off: always the base lot.',
+      raise: 'Tap "Update to current balance" after a deposit or withdrawal, so the lot does not jump.',
+      lower: 'Switch it off to trade a fixed lot.',
+      start: 'Off for your first weeks on demo. Then On, using your balance at that time.' },
   ]},
   { no: '02', title: 'Limits', sub: 'How much can be open at once', fields: [
     { key: 'max_setups', label: 'Max setups', range: '1 – 24 setups', int: true, min: 1, max: 24,
@@ -80,7 +107,17 @@ export const SECTIONS: Section[] = [
     { key: 'max_positions', label: 'Ticket cap (max open positions)', range: '0 – 240, 0 = no cap', int: true, min: 0, max: 240,
       what: 'An extra hard limit on the total number of open positions.',
       start: '0, and let Max setups × Orders per setup set the capacity.' },
+    { key: 'basket_profit', label: 'Close all when full: profit target (USD)', range: '0 – 1,000,000', min: 0, max: 1000000,
+      what: 'Used when "Close all in profit when full" is on: the combined profit of all open positions that closes them together. Spread is already paid; swap is counted.',
+      raise: 'Waits for a bigger combined profit before freeing the slots.',
+      lower: 'Frees the slots sooner with a smaller profit.',
+      start: 'About 1.5 × (orders per setup) × your usual profit per order, e.g. 5 USD per 0.01 lot of each order on gold.' },
   ], toggles: [
+    { after: 'basket_profit', t: { key: 'basket_close', label: 'Close all in profit when full',
+      what: 'Once every slot (Max setups × Orders per setup, or the ticket cap) is filled, the EA closes all positions together as soon as their combined profit reaches the target above.',
+      on: 'Full house + combined profit at the target = everything closes, and new setups can start.',
+      off: 'Each position closes on its own take profit or stop loss.',
+      start: 'Off. If on, every position still keeps its own stop loss: this only closes early in profit, it cannot stop a losing basket from losing.' } },
     { after: 'split', t: { key: 'group_splits', label: 'Group splits',
       what: 'Decides how split packs count toward Max setups.',
       on: 'All orders from one setup count as a single setup, so Max setups limits entries.',
@@ -130,6 +167,11 @@ export const SECTIONS: Section[] = [
 ];
 
 export const ALL_FIELDS = SECTIONS.flatMap((s) => s.fields);
+// values shown when the database has not been upgraded yet (so Save does not fail on an empty field)
+export const FIELD_DEFAULTS: Record<string, number> = {
+  tight_entry_pips: 0, lock_trigger_pips: 10, lock_pips: 1, guard_window: 5, guard_max_losses: 1, guard_pause_minutes: 60,
+  er_min: 0, er_period: 20, atr_period: 14, atr_sl_mult: 1.5, atr_tp_mult: 1.0, basket_profit: 5,
+};
 
 // Max setups x Orders per setup (or just Max setups with Group splits off), limited by the ticket cap
 export function capacity(maxSetups: number, split: number, group: boolean, cap: number) {

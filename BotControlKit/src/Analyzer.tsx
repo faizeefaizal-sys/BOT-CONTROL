@@ -157,9 +157,10 @@ export default function Analyzer({ d, requestScan, getInsights, setMarkets }: {
               {[
                 ['Spread', `${f(r.spread_pips)} pips`], ['ATR 5m', `${f(r.atr_pips)} pips`], ['Cost', r.cost_ratio == null ? '–' : `${f(Number(r.cost_ratio) * 100, 0)}% of ATR`],
                 ['Trend', r.efficiency == null ? '–' : `${f(Number(r.efficiency) * 100, 0)}%`], ['Signals/day', f(r.signals_day, 0)],
+                ['Stops compared', r.fx_trades == null ? 'run a new scan (EA v1.70)' : `Fixed: ${r.fx_trades} trades · ${f(Number(r.fx_win_rate) * 100, 0)}% · ${Number(r.fx_expectancy_pips) >= 0 ? '+' : ''}${f(r.fx_expectancy_pips)} avg   |   ATR: ${r.ad_trades ?? 0} trades · ${f(Number(r.ad_win_rate) * 100, 0)}% · ${Number(r.ad_expectancy_pips) >= 0 ? '+' : ''}${f(r.ad_expectancy_pips)} avg${Number(r.er_filtered_pct) > 0 ? `   |   filter removed ${f(Number(r.er_filtered_pct) * 100, 0)}% of signals` : ''}`],
                 ['Backtest', r.trades ? `${r.trades} trades · ${r.wins ?? 0} W / ${r.losses ?? 0} L · ${f(Number(r.win_rate) * 100, 0)}% win · ${Number(r.expectancy_pips) >= 0 ? '+' : ''}${f(r.expectancy_pips)} pips avg` : r.score == null ? 'not enough history yet' : 'no trades'],
               ].map(([k, v]) => (
-                <View key={k} style={{ width: k === 'Backtest' ? '100%' : '33.3%' }}>
+                <View key={k} style={{ width: k === 'Backtest' || k === 'Stops compared' ? '100%' : '33.3%' }}>
                   <Text style={[s.label, { fontSize: 10 }]}>{k}</Text>
                   <Text style={[s.text, { fontSize: 13, fontWeight: '600' }]}>{v}</Text>
                 </View>

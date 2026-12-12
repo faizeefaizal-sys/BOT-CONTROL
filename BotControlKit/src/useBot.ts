@@ -7,19 +7,23 @@ export type State = { last_seen: string | null; ea_running: boolean; symbol: str
   account_mode: string | null; currency: string | null; login: string | null; leverage: number | null; server: string | null;
   open_setups: number; rest_until: string | null; cooldown_until: string | null; open_positions: number;
   guard_until?: string | null; recent_wins?: number; recent_losses?: number;
-  watchlist: string[] | null; active_markets: { symbol: string; spread: number | null; ok: boolean }[] | null };
+  watchlist: string[] | null; active_markets: { symbol: string; spread: number | null; atr?: number | null; er?: number | null; ok: boolean }[] | null };
 export type Settings = { base_balance: number; lot: number; tp_pips: number; sl_pips: number; confirm_pips: number; split: number;
   tp_step_pips: number; protective_stop: boolean; max_loss_per_setup: number; rest_after_setups: number; rest_minutes: number;
   max_setups: number; max_positions: number; max_spread_pips: number; daily_loss_limit: number;
   cooldown_minutes: number; group_splits: boolean; markets: string[];
   exec_mode: number; outcome_mode: number; tight_entry_pips: number; lock_trigger_pips: number; lock_pips: number;
-  guard_window: number; guard_max_losses: number; guard_pause_minutes: number };
+  guard_window: number; guard_max_losses: number; guard_pause_minutes: number;
+  er_min: number; er_period: number; stop_mode: number; atr_period: number; atr_sl_mult: number; atr_tp_mult: number;
+  basket_close: boolean; basket_profit: number };
 export type Position = { ticket: number; symbol: string; type: string; volume: number; open_price: number; sl: number; tp: number; profit: number; open_time: string; setup: string | null };
 export type Trade = { ticket: number; symbol: string; type: string; volume: number; close_price: number; profit: number; close_time: string };
 
 export type ScanRow = { symbol: string; category: string | null; contract_size: number | null; spread_pips: number | null; atr_pips: number | null;
   cost_ratio: number | null; efficiency: number | null; signals_day: number | null; trades: number | null; wins: number | null; losses: number | null;
-  win_rate: number | null; expectancy_pips: number | null; score: number | null; open_now: boolean | null; bars: number | null; scanned_at: string };
+  win_rate: number | null; expectancy_pips: number | null; score: number | null; open_now: boolean | null; bars: number | null; scanned_at: string;
+  fx_trades?: number | null; fx_win_rate?: number | null; fx_expectancy_pips?: number | null;
+  ad_trades?: number | null; ad_win_rate?: number | null; ad_expectancy_pips?: number | null; er_filtered_pct?: number | null };
 export type AiInsight = { summary?: string; top?: { symbol: string; type?: string; why: string; suggested_tp_pips?: number; suggested_sl_pips?: number; max_spread_pips?: number }[];
   avoid?: { symbol: string; why: string }[]; by_type?: { type: string; verdict: string }[]; settings_tips?: string[]; cautions?: string[]; text?: string };
 export type InsightRow = { model: string | null; content: AiInsight; created_at: string } | null;

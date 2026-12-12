@@ -116,7 +116,7 @@ export default function Dashboard({ d, refresh }: { d: BotData; refresh: () => P
       <View style={[s.card, { gap: 10 }]}>
         <View style={s.row}>
           <Text style={s.label}>Markets</Text>
-          <Text style={[s.dim, { fontSize: 12 }]}>spread</Text>
+          <Text style={[s.dim, { fontSize: 12 }]}>spread · ATR · trend</Text>
         </View>
         {markets.map((m) => (
           <View key={m.symbol} style={s.row}>
@@ -124,7 +124,7 @@ export default function Dashboard({ d, refresh }: { d: BotData; refresh: () => P
               <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: m.ok ? c.green : c.red }} />
               <Text style={[s.text, { fontWeight: '800' }]}>{m.symbol}</Text>
             </View>
-            <Text style={[s.text, { color: m.ok ? c.text : c.red, fontWeight: '600' }]}>{m.ok ? (m.spread != null ? `${Number(m.spread).toFixed(1)} pips` : '–') : 'not tradable'}</Text>
+            <Text style={[s.text, { color: m.ok ? c.text : c.red, fontWeight: '600' }]}>{m.ok ? `${m.spread != null ? Number(m.spread).toFixed(1) : '–'} · ${m.atr != null ? Number(m.atr).toFixed(0) : '–'} · ${m.er != null ? Math.round(Number(m.er) * 100) + '%' : '–'}` : 'not tradable'}</Text>
           </View>
         ))}
         <View style={{ height: 6, borderRadius: 3, backgroundColor: c.card2, overflow: 'hidden' }}>
