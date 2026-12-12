@@ -15,6 +15,8 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0   # full history, so the newest upload of each app file can be found
 
       - uses: actions/setup-node@v5
         with:
@@ -35,6 +37,27 @@ jobs:
             echo "Found the kit inside BotControlKit/ - using it."
             cp -r BotControlKit/. .
           fi
+
+      - name: Use the newest app files, wherever they were uploaded
+        run: |
+          # Update files are often uploaded to the wrong folder (repository top, BotControlKit/app instead of app/src,
+          # or inside an "AI TRADE v1.xx update" folder). For each app file, take the copy committed most recently.
+          for name in App.tsx Analyzer.tsx Dashboard.tsx SettingsScreen.tsx settingsSpec.ts theme.tsx useBot.ts Login.tsx ui.tsx supabase.ts; do
+            if [ "$name" = "App.tsx" ]; then target="app/App.tsx"; else target="app/src/$name"; fi
+            best=""; bestt=0
+            while IFS= read -r f; do
+              case "$f" in ./botcontrol/*|./node_modules/*|./.git/*) continue ;; esac
+              t=$(git log -1 --format=%ct -- "$f" 2>/dev/null); t=${t:-0}
+              if [ "$t" -gt "$bestt" ]; then bestt=$t; best="$f"; fi
+            done < <(find . -type f -name "$name")
+            if [ -n "$best" ] && [ "$best" != "./$target" ]; then
+              mkdir -p "$(dirname "$target")"; cp "$best" "$target"
+              echo "Using $best for $target (uploaded $(date -u -d @$bestt '+%Y-%m-%d %H:%M UTC'))"
+            fi
+          done
+          v=$(grep -o "App v[0-9.]*" app/src/SettingsScreen.tsx | head -1)
+          echo "App version being built: ${v:-v1.71 or older}"
+          echo "### App version being built: ${v:-v1.71 or older}" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Check kit files
         run: |
