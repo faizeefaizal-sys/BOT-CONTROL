@@ -1,0 +1,120 @@
+# Builds an installable Android APK on GitHub's servers. No Expo account needed.
+# Repo > Settings > Secrets and variables > Actions > New repository secret:
+#   SUPABASE_URL       https://YOURPROJECT.supabase.co
+#   SUPABASE_ANON_KEY  your anon (public) key
+#   PACKAGE_ID         (optional) e.g. com.yourname.botcontrol
+# Then: Actions tab > "Build APK" > Run workflow. Download the APK from the run's Artifacts.
+name: Build APK
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0   # full history, so the newest upload of each app file can be found
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 20
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+
+      # The GitHub Ubuntu runner already includes the Android SDK (ANDROID_HOME), so no extra setup step is needed.
+      - name: Show Android SDK
+        run: echo "Android SDK at ${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+
+      - name: Use the BotControlKit folder if it was uploaded as a folder
+        run: |
+          if [ ! -f app/App.tsx ] && [ -f BotControlKit/app/App.tsx ]; then
+            echo "Found the kit inside BotControlKit/ - using it."
+            cp -r BotControlKit/. .
+          fi
+
+      - name: Use the newest app files, wherever they were uploaded
+        run: |
+          # Update files are often uploaded to the wrong folder (repository top, BotControlKit/app instead of app/src,
+          # or inside an "AI TRADE v1.xx update" folder). For each app file, take the copy committed most recently.
+          for name in App.tsx Analyzer.tsx Dashboard.tsx SettingsScreen.tsx settingsSpec.ts theme.tsx useBot.ts Login.tsx ui.tsx supabase.ts; do
+            if [ "$name" = "App.tsx" ]; then target="app/App.tsx"; else target="app/src/$name"; fi
+            best=""; bestt=0
+            while IFS= read -r f; do
+              case "$f" in ./botcontrol/*|./node_modules/*|./.git/*) continue ;; esac
+              t=$(git log -1 --format=%ct -- "$f" 2>/dev/null); t=${t:-0}
+              if [ "$t" -gt "$bestt" ]; then bestt=$t; best="$f"; fi
+            done < <(find . -type f -name "$name")
+            if [ -n "$best" ] && [ "$best" != "./$target" ]; then
+              mkdir -p "$(dirname "$target")"; cp "$best" "$target"
+              echo "Using $best for $target (uploaded $(date -u -d @$bestt '+%Y-%m-%d %H:%M UTC'))"
+            fi
+          done
+          v=$(grep -o "App v[0-9.]*" app/src/SettingsScreen.tsx | head -1)
+          echo "App version being built: ${v:-v1.71 or older}"
+          echo "### App version being built: ${v:-v1.71 or older}" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Check kit files
+        run: |
+          missing=""
+          for f in setup.sh app/App.tsx app/eas.json app/src/useBot.ts; do
+            [ -f "$f" ] || missing="$missing $f"
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::These kit files are not in the repository:$missing. Code tab > Add file > Upload files, then drag in the folders app, mt5, supabase and the file setup.sh from the BotControlKit folder, and Commit changes."; exit 1
+          fi
+          echo "All kit files found."
+
+      - name: Check secrets
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_ANON_KEY" ]; then
+            echo "::error::Secret missing. Settings > Secrets and variables > Actions > Secrets tab (not Variables) > New repository secret: add SUPABASE_URL and SUPABASE_ANON_KEY exactly as written."; exit 1
+          fi
+
+      - name: Create Expo project
+        env:
+          CI: "1"
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          PACKAGE_ID: ${{ secrets.PACKAGE_ID }}
+        run: |
+          # Clean the secrets: keep only https://xxxx.supabase.co (no /rest/v1, no trailing slash), drop spaces and quotes.
+          SUPABASE_URL=$(printf '%s' "$SUPABASE_URL" | tr -d ' \r\n"'"'"'' | sed -E 's#^(https?://[^/]+).*#\1#')
+          SUPABASE_ANON_KEY=$(printf '%s' "$SUPABASE_ANON_KEY" | tr -d ' \r\n"'"'"'')
+          case "$SUPABASE_URL" in
+            https://*.supabase.co) echo "Supabase URL looks right." ;;
+            *) echo "::error::SUPABASE_URL must look like https://xxxx.supabase.co (Supabase > Project Settings > API > Project URL)."; exit 1 ;;
+          esac
+          export SUPABASE_URL SUPABASE_ANON_KEY
+          bash setup.sh
+
+      - name: Generate native Android project
+        working-directory: botcontrol
+        env:
+          CI: "1"
+        run: npx expo prebuild --platform android --no-install
+
+      - name: Build release APK
+        working-directory: botcontrol/android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon \
+            -PreactNativeArchitectures=arm64-v8a,armeabi-v7a \
+            -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g"
+
+      - name: Rename APK
+        run: cp botcontrol/android/app/build/outputs/apk/release/app-release.apk AI-TRADE-Control-Center.apk
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: AI-TRADE-Control-Center-apk
+          path: AI-TRADE-Control-Center.apk
+          retention-days: 30
