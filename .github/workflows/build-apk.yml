@@ -1,35 +1,33 @@
-# Builds an installable Android APK on GitHub's servers. No Expo account needed.
-# Repo > Settings > Secrets and variables > Actions > New repository secret:
-#   SUPABASE_URL       https://YOURPROJECT.supabase.co
-#   SUPABASE_ANON_KEY  your anon (public) key
-#   PACKAGE_ID         (optional) e.g. com.yourname.botcontrol
-# Then: Actions tab > "Build APK" > Run workflow. Download the APK from the run's Artifacts.
-name: Build APK
+# Builds the web version of AI TRADE Control Center and publishes it on GitHub Pages,
+# so it can be opened on an iPhone (Safari > Share > Add to Home Screen) or any browser.
+# One-time: repository Settings > Pages > Build and deployment > Source: GitHub Actions.
+# Uses the same secrets as Build APK (SUPABASE_URL, SUPABASE_ANON_KEY).
+name: Build Web App
 
 on:
   workflow_dispatch:
 
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
         with:
-          fetch-depth: 0   # full history, so the newest upload of each app file can be found
+          fetch-depth: 0
 
       - uses: actions/setup-node@v5
         with:
           node-version: 20
-
-      - uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: 17
-
-      # The GitHub Ubuntu runner already includes the Android SDK (ANDROID_HOME), so no extra setup step is needed.
-      - name: Show Android SDK
-        run: echo "Android SDK at ${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
 
       - name: Use the BotControlKit folder if it was uploaded as a folder
         run: |
@@ -42,7 +40,8 @@ jobs:
         run: |
           # Update files are often uploaded to the wrong folder (repository top, BotControlKit/app instead of app/src,
           # or inside an "AI TRADE v1.xx update" folder). For each app file, take the copy committed most recently.
-          for name in App.tsx Analyzer.tsx Dashboard.tsx SettingsScreen.tsx settingsSpec.ts theme.tsx useBot.ts Login.tsx ui.tsx supabase.ts; do
+          names=$(find . -type f \( -name '*.ts' -o -name '*.tsx' \) -not -path './botcontrol/*' -not -path '*/node_modules/*' -not -path './.git/*' -not -path '*/supabase/*' -not -name '*.d.ts' -exec basename {} \; | sort -u)
+          for name in $names; do
             if [ "$name" = "App.tsx" ]; then target="app/App.tsx"; else target="app/src/$name"; fi
             best=""; bestt=0
             while IFS= read -r f; do
@@ -58,17 +57,6 @@ jobs:
           v=$(grep -o "App v[0-9.]*" app/src/SettingsScreen.tsx | head -1)
           echo "App version being built: ${v:-v1.71 or older}"
           echo "### App version being built: ${v:-v1.71 or older}" >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Check kit files
-        run: |
-          missing=""
-          for f in setup.sh app/App.tsx app/eas.json app/src/useBot.ts; do
-            [ -f "$f" ] || missing="$missing $f"
-          done
-          if [ -n "$missing" ]; then
-            echo "::error::These kit files are not in the repository:$missing. Code tab > Add file > Upload files, then drag in the folders app, mt5, supabase and the file setup.sh from the BotControlKit folder, and Commit changes."; exit 1
-          fi
-          echo "All kit files found."
 
       - name: Check secrets
         env:
@@ -96,25 +84,68 @@ jobs:
           export SUPABASE_URL SUPABASE_ANON_KEY
           bash setup.sh
 
-      - name: Generate native Android project
+      - name: Add web support and iPhone home-screen settings
         working-directory: botcontrol
         env:
           CI: "1"
-        run: npx expo prebuild --platform android --no-install
-
-      - name: Build release APK
-        working-directory: botcontrol/android
+          REPO_NAME: ${{ github.event.repository.name }}
         run: |
-          chmod +x gradlew
-          ./gradlew assembleRelease --no-daemon \
-            -PreactNativeArchitectures=arm64-v8a,armeabi-v7a \
-            -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g"
+          npx expo install react-dom react-native-web @expo/metro-runtime
+          node -e '
+          const fs=require("fs");const j=JSON.parse(fs.readFileSync("app.json"));
+          j.expo.web={...(j.expo.web||{}),bundler:"metro",output:"single",name:"AI TRADE Control Center",shortName:"AI TRADE",
+            themeColor:"#070B1A",backgroundColor:"#070B1A",display:"standalone"};
+          j.expo.experiments={...(j.expo.experiments||{}),baseUrl:"/"+process.env.REPO_NAME};
+          fs.writeFileSync("app.json",JSON.stringify(j,null,2));'
 
-      - name: Rename APK
-        run: cp botcontrol/android/app/build/outputs/apk/release/app-release.apk AI-TRADE-Control-Center.apk
+      - name: Build the web app
+        working-directory: botcontrol
+        env:
+          CI: "1"
+        run: npx expo export --platform web --output-dir dist
 
-      - uses: actions/upload-artifact@v5
+      - name: Make it installable on iPhone
+        working-directory: botcontrol
+        env:
+          REPO_NAME: ${{ github.event.repository.name }}
+        run: |
+          B="/$REPO_NAME"
+          cp assets/icon.png dist/apple-touch-icon.png 2>/dev/null || cp assets/images/icon.png dist/apple-touch-icon.png 2>/dev/null || true
+          cat > dist/manifest.json <<EOF
+          {"name":"AI TRADE Control Center","short_name":"AI TRADE","start_url":"$B/","scope":"$B/","display":"standalone",
+           "background_color":"#070B1A","theme_color":"#070B1A","icons":[{"src":"$B/apple-touch-icon.png","sizes":"1024x1024","type":"image/png"}]}
+          EOF
+          TAGS="<meta name=\"apple-mobile-web-app-capable\" content=\"yes\"><meta name=\"mobile-web-app-capable\" content=\"yes\"><meta name=\"apple-mobile-web-app-status-bar-style\" content=\"black-translucent\"><meta name=\"apple-mobile-web-app-title\" content=\"AI TRADE\"><link rel=\"apple-touch-icon\" href=\"$B/apple-touch-icon.png\"><link rel=\"manifest\" href=\"$B/manifest.json\"><meta name=\"theme-color\" content=\"#070B1A\">"
+          sed -i "s|</head>|$TAGS</head>|" dist/index.html
+          sed -i 's#<meta name="viewport"[^>]*>#<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">#' dist/index.html
+          cp dist/index.html dist/404.html
+          touch dist/.nojekyll
+          grep -c "apple-mobile-web-app-capable" dist/index.html
+
+      - name: Keep a copy of the web app
+        uses: actions/upload-artifact@v5
         with:
-          name: AI-TRADE-Control-Center-apk
-          path: AI-TRADE-Control-Center.apk
-          retention-days: 30
+          name: AI-TRADE-web-app
+          path: botcontrol/dist
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: botcontrol/dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
+
+      - name: Show the address
+        run: |
+          echo "Web app: ${{ steps.deployment.outputs.page_url }}"
+          echo "### Web app: ${{ steps.deployment.outputs.page_url }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "On iPhone: open it in Safari, tap Share, then Add to Home Screen." >> "$GITHUB_STEP_SUMMARY"
