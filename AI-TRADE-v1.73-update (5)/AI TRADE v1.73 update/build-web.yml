@@ -1,0 +1,151 @@
+# Builds the web version of AI TRADE Control Center and publishes it on GitHub Pages,
+# so it can be opened on an iPhone (Safari > Share > Add to Home Screen) or any browser.
+# One-time: repository Settings > Pages > Build and deployment > Source: GitHub Actions.
+# Uses the same secrets as Build APK (SUPABASE_URL, SUPABASE_ANON_KEY).
+name: Build Web App
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 20
+
+      - name: Use the BotControlKit folder if it was uploaded as a folder
+        run: |
+          if [ ! -f app/App.tsx ] && [ -f BotControlKit/app/App.tsx ]; then
+            echo "Found the kit inside BotControlKit/ - using it."
+            cp -r BotControlKit/. .
+          fi
+
+      - name: Use the newest app files, wherever they were uploaded
+        run: |
+          # Update files are often uploaded to the wrong folder (repository top, BotControlKit/app instead of app/src,
+          # or inside an "AI TRADE v1.xx update" folder). For each app file, take the copy committed most recently.
+          names=$(find . -type f \( -name '*.ts' -o -name '*.tsx' \) -not -path './botcontrol/*' -not -path '*/node_modules/*' -not -path './.git/*' -not -path '*/supabase/*' -not -name '*.d.ts' -exec basename {} \; | sort -u)
+          for name in $names; do
+            if [ "$name" = "App.tsx" ]; then target="app/App.tsx"; else target="app/src/$name"; fi
+            best=""; bestt=0
+            while IFS= read -r f; do
+              case "$f" in ./botcontrol/*|./node_modules/*|./.git/*) continue ;; esac
+              t=$(git log -1 --format=%ct -- "$f" 2>/dev/null); t=${t:-0}
+              if [ "$t" -gt "$bestt" ]; then bestt=$t; best="$f"; fi
+            done < <(find . -type f -name "$name")
+            if [ -n "$best" ] && [ "$best" != "./$target" ]; then
+              mkdir -p "$(dirname "$target")"; cp "$best" "$target"
+              echo "Using $best for $target (uploaded $(date -u -d @$bestt '+%Y-%m-%d %H:%M UTC'))"
+            fi
+          done
+          v=$(grep -o "App v[0-9.]*" app/src/SettingsScreen.tsx | head -1)
+          echo "App version being built: ${v:-v1.71 or older}"
+          echo "### App version being built: ${v:-v1.71 or older}" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Check secrets
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_ANON_KEY" ]; then
+            echo "::error::Secret missing. Settings > Secrets and variables > Actions > Secrets tab (not Variables) > New repository secret: add SUPABASE_URL and SUPABASE_ANON_KEY exactly as written."; exit 1
+          fi
+
+      - name: Create Expo project
+        env:
+          CI: "1"
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          PACKAGE_ID: ${{ secrets.PACKAGE_ID }}
+        run: |
+          # Clean the secrets: keep only https://xxxx.supabase.co (no /rest/v1, no trailing slash), drop spaces and quotes.
+          SUPABASE_URL=$(printf '%s' "$SUPABASE_URL" | tr -d ' \r\n"'"'"'' | sed -E 's#^(https?://[^/]+).*#\1#')
+          SUPABASE_ANON_KEY=$(printf '%s' "$SUPABASE_ANON_KEY" | tr -d ' \r\n"'"'"'')
+          case "$SUPABASE_URL" in
+            https://*.supabase.co) echo "Supabase URL looks right." ;;
+            *) echo "::error::SUPABASE_URL must look like https://xxxx.supabase.co (Supabase > Project Settings > API > Project URL)."; exit 1 ;;
+          esac
+          export SUPABASE_URL SUPABASE_ANON_KEY
+          bash setup.sh
+
+      - name: Add web support and iPhone home-screen settings
+        working-directory: botcontrol
+        env:
+          CI: "1"
+          REPO_NAME: ${{ github.event.repository.name }}
+        run: |
+          npx expo install react-dom react-native-web @expo/metro-runtime
+          node -e '
+          const fs=require("fs");const j=JSON.parse(fs.readFileSync("app.json"));
+          j.expo.web={...(j.expo.web||{}),bundler:"metro",output:"single",name:"AI TRADE Control Center",shortName:"AI TRADE",
+            themeColor:"#070B1A",backgroundColor:"#070B1A",display:"standalone"};
+          j.expo.experiments={...(j.expo.experiments||{}),baseUrl:"/"+process.env.REPO_NAME};
+          fs.writeFileSync("app.json",JSON.stringify(j,null,2));'
+
+      - name: Build the web app
+        working-directory: botcontrol
+        env:
+          CI: "1"
+        run: npx expo export --platform web --output-dir dist
+
+      - name: Make it installable on iPhone
+        working-directory: botcontrol
+        env:
+          REPO_NAME: ${{ github.event.repository.name }}
+        run: |
+          B="/$REPO_NAME"
+          cp assets/icon.png dist/apple-touch-icon.png 2>/dev/null || cp assets/images/icon.png dist/apple-touch-icon.png 2>/dev/null || true
+          cat > dist/manifest.json <<EOF
+          {"name":"AI TRADE Control Center","short_name":"AI TRADE","start_url":"$B/","scope":"$B/","display":"standalone",
+           "background_color":"#070B1A","theme_color":"#070B1A","icons":[{"src":"$B/apple-touch-icon.png","sizes":"1024x1024","type":"image/png"}]}
+          EOF
+          TAGS="<meta name=\"apple-mobile-web-app-capable\" content=\"yes\"><meta name=\"mobile-web-app-capable\" content=\"yes\"><meta name=\"apple-mobile-web-app-status-bar-style\" content=\"black-translucent\"><meta name=\"apple-mobile-web-app-title\" content=\"AI TRADE\"><link rel=\"apple-touch-icon\" href=\"$B/apple-touch-icon.png\"><link rel=\"manifest\" href=\"$B/manifest.json\"><meta name=\"theme-color\" content=\"#070B1A\">"
+          sed -i "s|</head>|$TAGS</head>|" dist/index.html
+          sed -i 's#<meta name="viewport"[^>]*>#<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">#' dist/index.html
+          cp dist/index.html dist/404.html
+          touch dist/.nojekyll
+          grep -c "apple-mobile-web-app-capable" dist/index.html
+
+      - name: Keep a copy of the web app
+        uses: actions/upload-artifact@v5
+        with:
+          name: AI-TRADE-web-app
+          path: botcontrol/dist
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: botcontrol/dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
+
+      - name: Show the address
+        run: |
+          echo "Web app: ${{ steps.deployment.outputs.page_url }}"
+          echo "### Web app: ${{ steps.deployment.outputs.page_url }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "On iPhone: open it in Safari, tap Share, then Add to Home Screen." >> "$GITHUB_STEP_SUMMARY"
